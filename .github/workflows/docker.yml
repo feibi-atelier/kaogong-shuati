@@ -1,0 +1,71 @@
+name: docker
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: ghcr.io/feibi-atelier/kaogong-shuati:latest-${{ matrix.arch }}
+
+      - name: Smoke test (same hardening as compose)
+        run: |
+          mkdir -p /tmp/kaogong-data
+          docker run -d --name smoke --read-only --tmpfs /tmp --cap-drop ALL --cap-add DAC_OVERRIDE \
+            --security-opt no-new-privileges:true \
+            -v /tmp/kaogong-data:/data -p 18080:3000 \
+            ghcr.io/feibi-atelier/kaogong-shuati:latest-${{ matrix.arch }}
+          ok=0
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:18080/api/subjects > /tmp/subjects.json; then ok=1; break; fi
+            sleep 2
+          done
+          docker logs smoke
+          test "$ok" = 1
+          head -c 300 /tmp/subjects.json; echo
+          curl -fsS http://127.0.0.1:18080/ | head -c 200; echo
+          curl -fsS http://127.0.0.1:18080/api/skills > /tmp/skills.json
+          grep -q gongkao-huasheng13 /tmp/skills.json
+          grep -q shenlun-master /tmp/skills.json
+          echo "skills seeded OK"
+
+  manifest:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Create multi-arch manifest
+        run: |
+          docker buildx imagetools create \
+            -t ghcr.io/feibi-atelier/kaogong-shuati:latest \
+            -t ghcr.io/feibi-atelier/kaogong-shuati:0.1.0 \
+            ghcr.io/feibi-atelier/kaogong-shuati:latest-amd64 \
+            ghcr.io/feibi-atelier/kaogong-shuati:latest-arm64

@@ -1,0 +1,21 @@
+services:
+  kaogong-shuati:
+    image: ghcr.io/feibi-atelier/kaogong-shuati:latest
+    container_name: kaogong-shuati
+    restart: unless-stopped
+    ports:
+      # 只绑 NAS 局域网 IPv4（按自己 NAS 的 IP 改）；无登录系统，切勿暴露公网/IPv6
+      - "192.168.1.4:18080:3000"
+    volumes:
+      # 做题记录 practice.db 和 AI 配置 ai-config.db（含 Key）都在这个本地目录
+      - ./data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    cap_add:
+      # 容器以 root 运行但去掉了全部能力，没有这一项写不了宿主机用户建的 data 目录
+      - DAC_OVERRIDE
+    security_opt:
+      - no-new-privileges:true

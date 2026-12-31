@@ -118,6 +118,16 @@ pdb.exec(`
   CREATE INDEX IF NOT EXISTS idx_records_subject ON practice_records(subject, chapter);
   CREATE INDEX IF NOT EXISTS idx_records_correct ON practice_records(is_correct);
   CREATE INDEX IF NOT EXISTS idx_records_time ON practice_records(created_at);
+  CREATE TABLE IF NOT EXISTS exam_sessions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    subject TEXT DEFAULT '',
+    mode TEXT DEFAULT '',
+    total INTEGER DEFAULT 0,
+    correct INTEGER DEFAULT 0,
+    elapsed_ms INTEGER DEFAULT 0,
+    items TEXT DEFAULT '[]',
+    created_at TEXT DEFAULT (datetime('now','localtime'))
+  );
 `);
 // 兼容已存在的库：补充 archived 列
 try { pdb.exec('ALTER TABLE practice_records ADD COLUMN archived INTEGER DEFAULT 0'); } catch {}
@@ -364,19 +374,19 @@ const qPaperById = db.prepare(
   "SELECT id, subjectName, category, name, questionCount, difficulty, chapters FROM papers WHERE id = ?"
 );
 const qQuestionsByPaper = db.prepare(
-  "SELECT q.questionId, q.paperId, q.chapter, q.type, q.content, q.contentHtml, q.options, q.answer, q.answerIndex, q.difficulty, q.analysis FROM questions q WHERE q.paperId = ? ORDER BY q.id"
+  "SELECT q.questionId, q.paperId, q.chapter, q.type, q.content, q.contentHtml, q.options, q.answer, q.answerIndex, q.difficulty, q.analysis, q.analysisHtml FROM questions q WHERE q.paperId = ? ORDER BY q.id"
 );
 const qQuestionById = db.prepare(
-  "SELECT questionId, paperId, chapter, type, content, contentHtml, options, answer, answerIndex, difficulty, analysis FROM questions WHERE questionId = ? LIMIT 1"
+  "SELECT questionId, paperId, chapter, type, content, contentHtml, options, answer, answerIndex, difficulty, analysis, analysisHtml FROM questions WHERE questionId = ? LIMIT 1"
 );
 const qChaptersBySubject = db.prepare(
   "SELECT DISTINCT q.chapter FROM questions q JOIN papers p ON p.id = q.paperId WHERE p.subjectName = ? AND q.chapter != '' ORDER BY q.chapter"
 );
 const qRandomByChapter = db.prepare(
-  "SELECT q.questionId, q.paperId, q.chapter, q.type, q.content, q.contentHtml, q.options, q.answer, q.answerIndex, q.difficulty, q.analysis FROM questions q JOIN papers p ON p.id = q.paperId WHERE p.subjectName = ? AND q.chapter = ? ORDER BY RANDOM() LIMIT ?"
+  "SELECT q.questionId, q.paperId, q.chapter, q.type, q.content, q.contentHtml, q.options, q.answer, q.answerIndex, q.difficulty, q.analysis, q.analysisHtml FROM questions q JOIN papers p ON p.id = q.paperId WHERE p.subjectName = ? AND q.chapter = ? ORDER BY RANDOM() LIMIT ?"
 );
 const qRandomBySubject = db.prepare(
-  "SELECT q.questionId, q.paperId, q.chapter, q.type, q.content, q.contentHtml, q.options, q.answer, q.answerIndex, q.difficulty, q.analysis FROM questions q JOIN papers p ON p.id = q.paperId WHERE p.subjectName = ? ORDER BY RANDOM() LIMIT ?"
+  "SELECT q.questionId, q.paperId, q.chapter, q.type, q.content, q.contentHtml, q.options, q.answer, q.answerIndex, q.difficulty, q.analysis, q.analysisHtml FROM questions q JOIN papers p ON p.id = q.paperId WHERE p.subjectName = ? ORDER BY RANDOM() LIMIT ?"
 );
 // 真题/模拟题过滤（mock: '0'=真题  '1'=模拟题  undefined=不限）
 function mockCond(mock) {
@@ -564,7 +574,7 @@ function randomQuestions(subject, chapters, n, mock, year, difficulty) {
   }
   const sel = picks.slice(0, n);
   const qs = db.prepare(
-    `SELECT q.questionId, q.paperId, q.chapter, q.type, q.content, q.contentHtml, q.options, q.answer, q.answerIndex, q.difficulty, q.analysis
+    `SELECT q.questionId, q.paperId, q.chapter, q.type, q.content, q.contentHtml, q.options, q.answer, q.answerIndex, q.difficulty, q.analysis, q.analysisHtml
      FROM questions q WHERE q.id IN (${sel.map(() => '?').join(',')})`
   ).all(...sel);
   // 保持随机顺序
@@ -573,6 +583,32 @@ function randomQuestions(subject, chapters, n, mock, year, difficulty) {
 
 const SUBJECTS = ['公务员·行测', '公务员·申论', '事业编'];
 
+/** 推断一组题最可能来自哪张卷子（同一 questionId 在多张卷子重复，取覆盖率最高的卷） */
+function bestPaperOrder(ids) {
+  if (!ids.length) return new Map();
+  const ph = ids.map(() => '?').join(',');
+  const best = db.prepare(`SELECT paperId, COUNT(DISTINCT questionId) c FROM questions WHERE questionId IN (${ph}) GROUP BY paperId ORDER BY c DESC LIMIT 1`).get(...ids);
+  if (best && best.c >= Math.max(10, ids.length * 0.8)) {
+    return new Map(db.prepare('SELECT questionId, id rid FROM questions WHERE paperId = ?').all(best.paperId).map((q) => [q.questionId, q.rid]));
+  }
+  return null;
+}
+/** 随机组卷旧记录无原序可还原：按官方模块序分组排，材料组保持相邻 */
+function moduleOrder(ids, subject) {
+  const ph = ids.map(() => '?').join(',');
+  const chap = new Map(db.prepare(`SELECT questionId, chapter FROM questions WHERE questionId IN (${ph}) GROUP BY questionId`).all(...ids).map((q) => [q.questionId, q.chapter || '']));
+  const mat = new Map(pdb.prepare(`SELECT question_id, material_id FROM q_material_map WHERE subject = ? AND question_id IN (${ph})`).all(subject, ...ids).map((m) => [m.question_id, m.material_id]));
+  const rank = { '常识判断': 0, '言语理解与表达': 1, '数量关系': 2, '判断推理': 3, '资料分析': 4, '其他': 5 };
+  const keyOf = (id) => {
+    const g = groupChapter(chap.get(id) || '');
+    const mid = mat.get(id);
+    return [rank[g] ?? 5, mid != null ? `m${mid}` : `q${id}`];
+  };
+  return new Map(ids.slice().sort((a, b) => {
+    const [ra, ga] = keyOf(a), [rb, gb] = keyOf(b);
+    return ra - rb || String(ga).localeCompare(String(gb)) || a - b;
+  }).map((id, i) => [id, i]));
+}
 /** 组装题目响应（去掉多余字段） */
 function toQuestion(q) {
   return {
@@ -587,6 +623,7 @@ function toQuestion(q) {
     answerIndex: q.answerIndex,
     difficulty: q.difficulty,
     analysis: q.analysis ?? null,
+    analysisHtml: q.analysisHtml ?? null,
   };
 }
 
@@ -638,7 +675,7 @@ function enrichGroups(rows, subject, diffFilter) {
   const allIds = [...new Set([...qids, ...[...groupMembers.values()].flat()])];
   let qs = [];
   if (allIds.length) {
-    qs = db.prepare(`SELECT q.questionId, q.paperId, q.chapter, q.type, q.content, q.contentHtml, q.options, q.answer, q.answerIndex, q.difficulty, q.analysis FROM questions q WHERE q.questionId IN (${allIds.map(() => '?').join(',')}) GROUP BY q.questionId`).all(...allIds);
+    qs = db.prepare(`SELECT q.id, q.questionId, q.paperId, q.chapter, q.type, q.content, q.contentHtml, q.options, q.answer, q.answerIndex, q.difficulty, q.analysis, q.analysisHtml FROM questions q WHERE q.questionId IN (${allIds.map(() => '?').join(',')}) GROUP BY q.questionId`).all(...allIds);
   }
   // 卷内顺序：按 paperId + id（导入顺序）
   const orderOf = new Map(qs.map((q) => [q.questionId, q.id]));
@@ -1473,7 +1510,7 @@ const server = http.createServer(async (req, res) => {
             ).all(...(sub === '全部' ? [group, subject, fetchN] : [group, sub, subject, fetchN])).map((r) => r.question_id);
             if (!ids.length) return json(res, 200, []);
             const qs = db.prepare(
-              `SELECT q.questionId, q.paperId, q.chapter, q.type, q.content, q.contentHtml, q.options, q.answer, q.answerIndex, q.difficulty, q.analysis
+              `SELECT q.questionId, q.paperId, q.chapter, q.type, q.content, q.contentHtml, q.options, q.answer, q.answerIndex, q.difficulty, q.analysis, q.analysisHtml
                FROM questions q WHERE q.questionId IN (${ids.map(() => '?').join(',')}) GROUP BY q.questionId`
             ).all(...ids);
             return json(res, 200, trimToMax(enrichGroups(qs, subject, diffFilter), max));
@@ -2164,6 +2201,71 @@ const server = http.createServer(async (req, res) => {
         }
         return json(res, 200, { ok: true, id: r.lastInsertRowid, removedFromWrong: correct === true });
       }
+      // 整卷/整组刷题记录：交卷时整组保存（含蒙对的题），刷新或换设备可回看全卷
+      if (pathname === '/api/sessions' && req.method === 'POST') {
+        let body = '';
+        for await (const chunk of req) body += chunk;
+        const { subject, mode, elapsedMs, items } = JSON.parse(body || '{}');
+        const list = Array.isArray(items) ? items.filter((x) => x && x.id != null) : [];
+        if (!list.length) return err(res, 400, '缺少 items');
+        const correct = list.filter((x) => x.correct === true).length;
+        const r = pdb.prepare('INSERT INTO exam_sessions (subject, mode, total, correct, elapsed_ms, items) VALUES (?, ?, ?, ?, ?, ?)')
+          .run(subject || '', mode || '', list.length, correct, elapsedMs || 0, JSON.stringify(list));
+        return json(res, 200, { ok: true, id: r.lastInsertRowid });
+      }
+      if (pathname === '/api/sessions' && req.method === 'GET') {
+        const id = Number(url.searchParams.get('id') || 0);
+        if (!id) {
+          // 旧数据回填：整组保存上线前的交卷，practice_records 里有逐题记录，按时间聚类还原成整卷（只跑一次）
+          const has = pdb.prepare('SELECT COUNT(*) c FROM exam_sessions').get().c;
+          if (!has) {
+            const recs = pdb.prepare('SELECT question_id, paper_id, subject, selected, is_correct, cost_ms, created_at FROM practice_records ORDER BY created_at, id').all();
+            const groups = [];
+            for (const r of recs) {
+              const t = Date.parse(r.created_at.replace(' ', 'T'));
+              const g = groups[groups.length - 1];
+              if (g && g.subject === r.subject && t - g.last <= 10 * 60 * 1000) { g.items.push(r); g.last = t; }
+              else groups.push({ subject: r.subject, last: t, items: [r] });
+            }
+            const ins = pdb.prepare('INSERT INTO exam_sessions (subject, mode, total, correct, elapsed_ms, items, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)');
+            for (const g of groups) {
+              if (g.items.length < 10) continue;
+              const order = bestPaperOrder(g.items.map((r) => r.question_id)) || moduleOrder(g.items.map((r) => r.question_id), g.subject);
+              const items = g.items.slice().sort((a, b) => (order.get(a.question_id) ?? 0) - (order.get(b.question_id) ?? 0))
+                .map((r) => ({ id: r.question_id, selected: JSON.parse(r.selected || 'null'), correct: r.is_correct == null ? null : !!r.is_correct, costMs: r.cost_ms || 0 }));
+              ins.run(g.subject, 'backfill', items.length, items.filter((x) => x.correct).length, Math.round(items.reduce((a, x) => a + x.costMs, 0) / 1000), JSON.stringify(items), g.items[0].created_at);
+            }
+          }
+          pdb.prepare("UPDATE exam_sessions SET elapsed_ms = CAST(elapsed_ms / 1000 AS INTEGER) WHERE mode = 'backfill' AND elapsed_ms > 86400").run();
+          const rows = pdb.prepare('SELECT id, subject, mode, total, correct, elapsed_ms, created_at FROM exam_sessions ORDER BY id DESC LIMIT 100').all();
+          return json(res, 200, rows);
+        }
+        const row = pdb.prepare('SELECT * FROM exam_sessions WHERE id = ?').get(id);
+        if (!row) return err(res, 404, '记录不存在');
+        let items = JSON.parse(row.items || '[]');
+        const ids = items.map((x) => Number(x.id)).filter(Boolean);
+        const byId = new Map();
+        if (ids.length) {
+          const qs = db.prepare(`SELECT q.questionId, q.paperId, q.chapter, q.type, q.content, q.contentHtml, q.options, q.answer, q.answerIndex, q.difficulty, q.analysis, q.analysisHtml FROM questions q WHERE q.questionId IN (${ids.map(() => '?').join(',')}) GROUP BY q.questionId`).all(...ids);
+          if (row.mode === 'backfill') {
+            const order = bestPaperOrder(ids) || moduleOrder(ids, row.subject);
+            const sorted = items.slice().sort((a, b) => (order.get(Number(a.id)) ?? 0) - (order.get(Number(b.id)) ?? 0));
+            if (sorted.some((x, i) => x !== items[i])) {
+              items = sorted;
+              pdb.prepare('UPDATE exam_sessions SET items = ? WHERE id = ?').run(JSON.stringify(items), row.id);
+            }
+          }
+          for (const q of enrichGroups(qs, row.subject, null)) byId.set(q.id, q);
+        }
+        const questions = [], answers = [];
+        for (const it of items) {
+          const q = byId.get(Number(it.id));
+          if (!q) continue;
+          questions.push(q);
+          answers.push({ selected: it.selected ?? null, correct: it.correct ?? null, costMs: it.costMs || 0 });
+        }
+        return json(res, 200, { id: row.id, subject: row.subject, mode: row.mode, elapsedMs: row.elapsed_ms, createdAt: row.created_at, questions, answers });
+      }
       // 统计（学习进度 AI 的数据源）：总数/正确率/按章节/近7天
       // 参数: subject=真实科目(经 question_id 关联 tiku 判定); days=30|180|365 或 from+to(YYYY-MM-DD); 缺省不过滤
       if (pathname === '/api/records/stats' && req.method === 'GET') {
@@ -2660,6 +2762,26 @@ const server = http.createServer(async (req, res) => {
         } catch {}
         return json(res, 200, { notice: '解析完成', content: r.content, imageNote: imageNote || null, cached: false });
       }
+      // ---- AI 解析追问：无状态多轮，history 由前端维护（编辑/回撤即截断，旧对话不进上下文） ----
+      if (pathname === '/api/ai/chat' && req.method === 'POST') {
+        let body = '';
+        for await (const chunk of req) body += chunk;
+        const { questionId, selected, correct, explain, history, message } = JSON.parse(body || '{}');
+        if (!String(message || '').trim()) return err(res, 400, '缺少 message');
+        const agent = getAgent('xingce-explainer');
+        if (!agent || !agent.api_key) return json(res, 200, { notice: '行测解析 AI 尚未配置 api_key，请到「AI 设置」页面填写后重试。', content: null });
+        const q = qQuestionById.get(questionId);
+        if (!q) return err(res, 404, '题目不存在');
+        const opts = JSON.parse(q.options || '[]');
+        const LETTERS = 'ABCDEFGH';
+        const strip = (h) => String(h || '').replace(/<[^>]+>/g, '').trim();
+        const sel = selected == null ? '未作答' : (Array.isArray(selected) ? selected : [selected]).map((i) => LETTERS[i]).join('');
+        const context = `【题目】${q.content}\n${opts.length ? `【选项】\n${opts.map((o, i) => `${LETTERS[i]}、${strip(o)}`).join('\n')}\n` : ''}【正确答案】${q.answerIndex != null && q.answerIndex >= 0 ? LETTERS[q.answerIndex] : '（无标准答案）'}\n【用户选择】${sel}${correct != null ? `（${correct ? '答对' : '答错'}）` : ''}\n【官方解析】${strip(q.analysis) || '（无）'}${explain ? `\n【AI 解析】${String(explain).slice(0, 4000)}` : ''}\n\n以上是本题背景。接下来回答用户关于这道题的追问，简洁直接，针对他问的点讲，不要重复整份解析。`;
+        const hist = Array.isArray(history) ? history.slice(-20) : [];
+        const r = await callAgent(agent, String(message).slice(0, 2000), [{ role: 'user', content: context }, { role: 'assistant', content: '好的，我已看完这道题和解析，你问吧。' }, ...hist]);
+        if (r.error) return json(res, 200, { notice: r.error, content: null });
+        return json(res, 200, { notice: '完成', content: r.content });
+      }
       // ---- 识图导入作答（OCR）：拍照/上传答案图片 → 视觉AI 识别成文字 ----
       if (pathname === '/api/ai/ocr' && req.method === 'POST') {
         let body = '';
@@ -2844,7 +2966,8 @@ const server = http.createServer(async (req, res) => {
   if (!file.startsWith(PUBLIC_DIR)) return err(res, 403, '禁止访问');
   if (!fs.existsSync(file) || fs.statSync(file).isDirectory()) file = path.join(PUBLIC_DIR, 'index.html');
   const ext = path.extname(file).toLowerCase();
-  res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream' });
+  const noCache = ['.html', '.js', '.css'].includes(ext);
+  res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream', ...(noCache ? { 'Cache-Control': 'no-cache' } : {}) });
   fs.createReadStream(file).pipe(res);
 });
 

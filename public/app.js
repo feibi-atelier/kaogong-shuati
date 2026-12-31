@@ -176,6 +176,7 @@ const FILL = {
   dice: '<path fill-rule="evenodd" d="M7.2 3h9.6A4.8 4.8 0 0 1 21.6 7.8v8.4a4.8 4.8 0 0 1-4.8 4.8H7.2a4.8 4.8 0 0 1-4.8-4.8V7.8A4.8 4.8 0 0 1 7.2 3ZM8 8.2h1.6v1.6H8V8.2Zm6.4 0h1.6v1.6h-1.6V8.2ZM8 14.2h1.6v1.6H8v-1.6Zm6.4 0h1.6v1.6h-1.6v-1.6ZM12 11.2h1.6v1.6H12v-1.6Z"/>',
   sparkles: '<path d="M12 2.6l1.9 5.5 5.5 1.9-5.5 1.9-1.9 5.5-1.9-5.5L4.6 10l5.5-1.9L12 2.6Zm6.9 13.4 1.1 3.3 3.3 1.1-3.3 1.1-1.1 3.3-1.1-3.3-3.3-1.1 3.3-1.1 1.1-3.3Z"/>',
   database: '<path fill-rule="evenodd" d="M3 5a9 3 0 0 1 18 0v14a9 3 0 0 1-18 0V5ZM4.4 12.2c0-1.1 3.4-2 7.6-2s7.6.9 7.6 2-3.4 2-7.6 2-7.6-.9-7.6-2Zm0 7.2c0-1.1 3.4-2 7.6-2s7.6.9 7.6 2-3.4 2-7.6 2-7.6-.9-7.6-2Z"/>',
+  chart: '<path d="M4 20V10h3v10H4Zm6.5 0V4h3v16h-3ZM17 20v-7h3v7h-3Z"/>',
   note: '<path fill-rule="evenodd" d="M13.5 2H6.5A2.5 2.5 0 0 0 4 4.5v15A2.5 2.5 0 0 0 6.5 22h11a2.5 2.5 0 0 0 2.5-2.5V8.5L13.5 2Zm1 2.1L18.9 8.5H14.5V4.1ZM8 11h8v2H8v-2Zm0 4h5v2H8v-2Z"/>',
 };
 const fico = (name, size = 24) =>
@@ -376,7 +377,7 @@ function showAnswerFeedback(q, j, selected) {
       <span class="cmp-item"><i class="cmp-dot mine"></i>我的答案 <b>${selected.map((x) => LETTERS[x]).join('') || '—'}</b></span>
       <span class="cmp-item"><i class="cmp-dot right"></i>正确答案 <b>${j.correct.map((x) => LETTERS[x]).join('') || '见解析'}</b></span>
     </div>
-    ${q.analysis ? `<div class="ab-body" style="margin:0 0 10px">${esc(q.analysis)}</div>` : ''}
+    ${q.analysis ? `<div class="ab-body" style="margin:0 0 10px">${q.analysisHtml || esc(q.analysis)}</div>` : ''}
     <div class="action-row" style="margin-bottom:6px">
       <button class="btn btn-ghost ${store.notes.has(String(fbqid)) ? 'on' : ''}" data-note-btn="${String(fbqid)}" id="btn-note-fb">${ico('pen', 14)} ${noteBtnLabel(fbqid)}</button>
       <button class="btn btn-ghost" id="btn-ai-explain-fb">${ico('sparkles', 15)} AI 解析本题（考点/错项/技巧）</button>
@@ -424,6 +425,7 @@ function goBack() {
   else if (top.name === 'fav') renderFavorites();
   else if (top.name === 'fav-list') renderFavList(top.groupKey, top.subKey, top.subName, true);
   else if (top.name === 'notes') renderNotes();
+  else if (top.name === 'sessions') { stack.pop(); renderSessions(); }
   else if (top.name === 'notes-list') renderNotesList(top.groupKey, top.subKey, top.subName, true);
   else if (top.name === 'custom-bank') renderCustomBank(true);
   else if (top.name === 'custom-batch') renderCustomBatch(top.batchId, true);
@@ -618,6 +620,7 @@ async function renderHome() {
         <div class="quick-item" id="quick-fav"><span class="qi-ico qg-amber">${fico('star', 22)}</span><span class="qi-label" id="quick-fav-label">收藏</span></div>
         <div class="quick-item" id="quick-note"><span class="qi-ico qg-green">${fico('note', 22)}</span><span class="qi-label" id="quick-note-label">笔记</span></div>
         <div class="quick-item" id="quick-ai"><span class="qi-ico qg-blue">${fico('sparkles', 22)}</span><span class="qi-label">AI 设置</span></div>
+        <div class="quick-item" id="quick-sessions"><span class="qi-ico qg-blue">${fico('chart', 22)}</span><span class="qi-label">刷题记录</span></div>
         <div class="quick-item" id="quick-paper"><span class="qi-ico qg-orange">${fico('target', 22)}</span><span class="qi-label">智能组卷</span></div>
       </div>
     `);
@@ -628,6 +631,7 @@ async function renderHome() {
     $('#quick-note').onclick = () => renderNotes();
     $('#quick-ai').onclick = () => renderAiSettings();
     $('#quick-paper').onclick = () => openPaperConfig();
+    $('#quick-sessions').onclick = () => renderSessions();
     // 服务端错题/收藏/笔记计数（异步刷新）
     api('/api/records/stats').then((s) => {
       const lbl = $('#quick-wrong-label');
@@ -1932,7 +1936,7 @@ function customQuestionDetail(q, batchName) {
     </div>
     <div class="qd-block">
       <div class="qd-label">解析</div>
-      <div class="qd-content">${q.analysis ? esc(q.analysis) : '<span class="muted">无解析</span>'}</div>
+      <div class="qd-content">${q.analysis ? (q.analysisHtml || esc(q.analysis)) : '<span class="muted">无解析</span>'}</div>
     </div>
     <div class="sheet-actions">
       <button class="btn btn-primary" id="qd-edit" style="flex:0 0 auto">${ico('pen', 15)} 编辑</button>
@@ -3140,7 +3144,7 @@ function renderQuestion() {
       box.id = 'inline-explain';
       box.innerHTML = `
         <div class="ab-title">${ico('book', 16)} 解析</div>
-        ${q.analysis ? `<div class="ab-body" style="margin:0 0 10px">${esc(q.analysis)}</div>` : '<div class="ab-body" style="margin:0 0 10px;color:var(--muted)">本题暂无官方解析，可用上方「AI 批改」获取评分与讲解。</div>'}
+        ${q.analysis ? `<div class="ab-body" style="margin:0 0 10px">${q.analysisHtml || esc(q.analysis)}</div>` : '<div class="ab-body" style="margin:0 0 10px;color:var(--muted)">本题暂无官方解析，可用上方「AI 批改」获取评分与讲解。</div>'}
         <button class="btn btn-ghost btn-block" style="margin-bottom:6px" id="btn-ai-explain">${ico('sparkles', 15)} AI 解析本题（解析考点/错项/技巧）</button>
         <div id="ai-explain-result" style="display:none"></div>
       `;
@@ -3284,7 +3288,7 @@ function renderQuestion() {
         <span class="cmp-item"><i class="cmp-dot mine"></i>我的答案 <b>${mySel || '—'}</b></span>
         <span class="cmp-item"><i class="cmp-dot right"></i>正确答案 <b>${rightSel}</b></span>
       </div>
-      ${q.analysis ? `<div class="ab-body" style="margin:0 0 10px">${esc(q.analysis)}</div>` : ''}
+      ${q.analysis ? `<div class="ab-body" style="margin:0 0 10px">${q.analysisHtml || esc(q.analysis)}</div>` : ''}
       <button class="btn btn-ghost btn-block" style="margin-bottom:6px" id="btn-ai-explain">${ico('sparkles', 15)} AI 解析本题（考点/错项/技巧）</button>
       <div id="ai-explain-result" style="display:none"></div>
     `;
@@ -3369,7 +3373,7 @@ function submitAnswer(q, selected, optWrap, opts, isMulti) {
     view.insertBefore(banner, actions);
     // 解析框：答案对照 + AI 解析按钮
     const box = el('div', 'answer-box');
-    box.innerHTML = `<div class="ab-title">${ico('book', 16)} 解析</div>${q.analysis ? `<div class="ab-body" style="margin:8px 0">${esc(q.analysis)}</div>` : ''}${r.correctText?.length ? '正确答案内容：' + r.correctText.map((t) => esc(t)).join(' | ') : ''}
+    box.innerHTML = `<div class="ab-title">${ico('book', 16)} 解析</div>${q.analysis ? `<div class="ab-body" style="margin:8px 0">${q.analysisHtml || esc(q.analysis)}</div>` : ''}${r.correctText?.length ? '正确答案内容：' + r.correctText.map((t) => esc(t)).join(' | ') : ''}
       <button class="btn btn-ghost btn-block" style="margin-top:10px" id="btn-ai-explain">${ico('sparkles', 15)} AI 解析本题（解析考点/错项/技巧）</button>
       <div id="ai-explain-result" style="margin-top:8px;display:none"></div>`;
     view.insertBefore(box, actions);
@@ -3427,7 +3431,43 @@ async function submitExam(force) {
       saveWrong();
     }
   }
+  // 整组保存刷题记录（含蒙对的题）：刷新/换设备后在「刷题记录」回看全卷
+  api('/api/sessions', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      subject: s.subject || '', mode: s.mode || '', elapsedMs: s.timing?.elapsed || 0,
+      items: s.questions.map((q, i) => {
+        const ans = s.answers[i] || {};
+        const j = judge(q, ans.selected);
+        return { id: q.id, selected: ans.selected ? [...ans.selected].sort((x, y) => x - y) : null, correct: ans.correct != null ? ans.correct : (j.valid ? j.ok : null), costMs: ans.costMs || 0 };
+      }),
+    }),
+  }).catch(() => {});
   renderReview();
+}
+/** 刷题记录列表：每次交卷整组保存，点开回看全卷（含蒙对的题） */
+async function renderSessions() {
+  store.navStack.push({ name: 'sessions' });
+  setView('sessions');
+  $('#app-title').innerHTML = `${ico('chart', 19)} 刷题记录`;
+  const view = $('#view');
+  view.innerHTML = '<div class="empty">加载中…</div>';
+  try {
+    const rows = await api('/api/sessions');
+    if (!rows.length) { view.innerHTML = '<div class="empty">暂无记录，交卷后整组保存在这里</div>'; return; }
+    view.innerHTML = '';
+    rows.forEach((r) => {
+      const rate = r.total ? Math.round((r.correct / r.total) * 100) : 0;
+      const card = el('div', 'card', `<b>${esc(r.subject || '练习')}</b> · ${r.total} 题 · 答对 ${r.correct}（${rate}%）<div class="muted" style="margin-top:4px">${esc(r.created_at || '')} · 用时 ${fmtTime(r.elapsed_ms || 0)}</div>`);
+      card.style.cursor = 'pointer';
+      card.onclick = async () => {
+        const d = await api('/api/sessions?id=' + r.id);
+        store.state = { ...store.state, questions: d.questions, answers: d.answers, subject: d.subject, mode: 'history', timing: { elapsed: d.elapsedMs || 0 } };
+        renderReview();
+      };
+      view.appendChild(card);
+    });
+  } catch (e) { view.innerHTML = `<div class="empty">加载失败：${e.message}</div>`; }
 }
 /** 漏答提示弹层：未答题号 + 继续作答 / 直接交卷 */
 function showUnanswered(list) {
@@ -3494,6 +3534,7 @@ function renderReview() {
     tabs.appendChild(t);
   };
   mkTab('all', '全部', total);
+  mkTab('correct', '答对', correctN);
   mkTab('wrong', '错题', wrongN);
   mkTab('none', '无答案', noAns);
   toolbar.appendChild(tabs);
@@ -3504,6 +3545,14 @@ function renderReview() {
   btnAll.onclick = () => explainAllReview(cards, btnAll);
   toolbar.appendChild(btnAll);
   view.appendChild(toolbar);
+  // 分页条：长卷分着看（每页 20 题），筛选后同样分页
+  const pager = el('div', 'review-pager');
+  pager.style.cssText = 'display:flex;align-items:center;gap:10px;justify-content:center;margin:10px 0';
+  pager.innerHTML = `<button class="btn btn-ghost btn-sm" id="rv-prev">上一页</button><span class="muted" id="rv-page-info"></span><button class="btn btn-ghost btn-sm" id="rv-next">下一页</button>`;
+  view.appendChild(pager);
+  store._review = { cards, filter: 'all', page: 0, per: 20 };
+  pager.querySelector('#rv-prev').onclick = () => { store._review.page--; applyReviewPage(); };
+  pager.querySelector('#rv-next').onclick = () => { store._review.page++; applyReviewPage(); };
   // 悬浮答题卡入口（fixed 右下角，长卷滚动时始终可见；点开答题卡可跳任意题）
   const fab = el('button', 'review-fab', `${ico('grid', 16)} 答题卡`);
   fab.onclick = () => showReviewSheet(cards);
@@ -3528,6 +3577,11 @@ function renderReview() {
         <span class="cmp-item"><i class="cmp-dot mine"></i>我的答案 <b>${mySel || '—'}</b></span>
         <span class="cmp-item"><i class="cmp-dot right"></i>正确答案 <b>${rightSel || (j.valid ? '见解析' : '—')}</b></span>
       </div>`;
+    if (q.material || q.materialHtml) {
+      const mat = el('details', 'pv-details');
+      mat.innerHTML = `<summary>材料</summary><div class="pv-fold">${fixImgLoading(sanitizeHtml(q.materialHtml || q.material))}</div>`;
+      card.appendChild(mat);
+    }
     const content = el('div', 'q-content');
     renderContent(content, q);
     card.appendChild(content);
@@ -3553,7 +3607,7 @@ function renderReview() {
     if (q.analysis) {
       const oa = el('div', 'answer-box');
       oa.style.marginTop = '10px';
-      oa.innerHTML = `<div class="ab-title">${ico('book', 16)} 解析</div><div class="ab-body">${esc(q.analysis)}</div>`;
+      oa.innerHTML = `<div class="ab-title">${ico('book', 16)} 解析</div><div class="ab-body">${q.analysisHtml || esc(q.analysis)}</div>`;
       card.appendChild(oa);
     }
     const rowBtns = el('div', 'action-row');
@@ -3575,6 +3629,7 @@ function renderReview() {
     cards.push(card);
     view.appendChild(card);
   });
+  applyReviewPage();
   const back = el('button', 'btn btn-primary btn-block', '完成，返回');
   back.style.marginTop = '6px';
   back.onclick = () => (store.state.mode === 'single' ? exitSingle() : goBack());
@@ -3583,12 +3638,29 @@ function renderReview() {
 
 /** 结果页筛选：all=全部 / wrong=错题 / none=无标准答案 */
 function applyReviewFilter(key, cards) {
+  if (!store._review) store._review = { cards, filter: key, page: 0, per: 20 };
+  store._review.cards = cards;
+  store._review.filter = key;
+  store._review.page = 0;
+  applyReviewPage();
+}
+function applyReviewPage() {
+  const rv = store._review;
+  if (!rv) return;
   const s = store.state;
-  cards.forEach((card, i) => {
+  const idx = rv.cards.map((_, i) => i).filter((i) => {
     const ok = s.answers[i]?.correct;
-    const show = key === 'all' || (key === 'wrong' && ok === false) || (key === 'none' && ok == null);
-    card.style.display = show ? '' : 'none';
+    return rv.filter === 'all' || (rv.filter === 'correct' && ok === true) || (rv.filter === 'wrong' && ok === false) || (rv.filter === 'none' && ok == null);
   });
+  const pages = Math.max(1, Math.ceil(idx.length / rv.per));
+  rv.page = Math.min(Math.max(0, rv.page), pages - 1);
+  const visible = new Set(idx.slice(rv.page * rv.per, (rv.page + 1) * rv.per));
+  rv.cards.forEach((card, i) => { card.style.display = visible.has(i) ? '' : 'none'; });
+  const info = $('#rv-page-info');
+  if (info) info.textContent = `第 ${rv.page + 1} / ${pages} 页 · 共 ${idx.length} 题`;
+  const prev = $('#rv-prev'), next = $('#rv-next');
+  if (prev) prev.disabled = rv.page <= 0;
+  if (next) next.disabled = rv.page >= pages - 1;
 }
 
 /** 答题卡悬浮框：题号网格（绿=答对 红=答错 灰=无答案），点击跳转到对应题目 */
@@ -3631,12 +3703,68 @@ function jumpToReviewCard(cards, i) {
   if (card.style.display === 'none') {
     const t = document.querySelector('.rv-tab[data-f="all"]');
     if (t) t.click();
+    if (store._review) { store._review.page = Math.floor(i / store._review.per); applyReviewPage(); }
   }
   card.scrollIntoView({ behavior: 'smooth', block: 'start' });
   card.classList.remove('flash');
   void card.offsetWidth; // 重启动画
   card.classList.add('flash');
   setTimeout(() => card.classList.remove('flash'), 1600);
+}
+
+
+/** AI 解析追问：多轮对话 + 编辑/回撤（截断 history 后重发，旧分支不进上下文） */
+function mountAiChat(box, q, selected, correct, explain) {
+  const wrap = el('div', 'ai-chat');
+  wrap.style.cssText = 'margin-top:12px;border-top:1px dashed var(--border,#ddd);padding-top:10px';
+  const list = el('div', 'ai-chat-list');
+  const row = el('div');
+  row.style.cssText = 'display:flex;gap:8px;margin-top:8px';
+  const input = el('input', 'field-input');
+  input.placeholder = '追问这道题…（如：为什么不选 B）';
+  input.style.flex = '1';
+  const send = el('button', 'btn btn-primary btn-sm', '发送');
+  const undo = el('button', 'btn btn-ghost btn-sm', '撤回上一轮');
+  row.append(input, send, undo);
+  wrap.append(list, row);
+  box.appendChild(wrap);
+  const history = []; // [{role, content}]
+  const render = () => {
+    list.innerHTML = '';
+    history.forEach((h, i) => {
+      const d = el('div');
+      d.style.cssText = 'margin:6px 0;font-size:13.5px;line-height:1.7;white-space:pre-wrap';
+      d.innerHTML = `<b>${h.role === 'user' ? '我' : 'AI'}：</b>${esc(h.content)}`;
+      if (h.role === 'user') {
+        const ed = el('button', 'btn btn-ghost btn-sm', '编辑');
+        ed.style.marginLeft = '8px';
+        ed.onclick = () => { input.value = h.content; history.length = i; render(); input.focus(); };
+        d.appendChild(ed);
+      }
+      list.appendChild(d);
+    });
+    undo.disabled = history.length < 2;
+  };
+  const ask = async () => {
+    const msg = input.value.trim();
+    if (!msg || send.disabled) return;
+    input.value = '';
+    send.disabled = true;
+    const prior = history.slice();
+    history.push({ role: 'user', content: msg });
+    render();
+    const r = await api('/api/ai/chat', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ questionId: q.id, selected, correct, explain, history: prior, message: msg }),
+    }).catch((e) => ({ notice: e.message }));
+    history.push({ role: 'assistant', content: r.content || ('（失败：' + (r.notice || r.error || '未知错误') + '）') });
+    send.disabled = false;
+    render();
+  };
+  send.onclick = ask;
+  input.onkeydown = (e) => { if (e.key === 'Enter') ask(); };
+  undo.onclick = () => { history.length = Math.max(0, history.length - 2); render(); };
+  render();
 }
 
 /** 全部解析：对当前可见题目批量加载 AI 解析（并发 2 + 进度；再次点击收起） */
@@ -3723,7 +3851,10 @@ async function explainReview(q, selected, correct, box, btn) {
         return b;
       })()),
     }).catch((e) => ({ notice: e.message }));
-    if (r.content) box.innerHTML = `<div class="ab-title">${ico('sparkles', 15)} AI 解析${r.cached ? ' <span style="color:var(--muted);font-size:11px">（缓存）</span>' : ''}</div><div style="white-space:pre-wrap;font-size:13.5px;line-height:1.8">${esc(r.content)}</div>`;
+    if (r.content) {
+      box.innerHTML = `<div class="ab-title">${ico('sparkles', 15)} AI 解析${r.cached ? ' <span style="color:var(--muted);font-size:11px">（缓存）</span>' : ''}</div><div style="white-space:pre-wrap;font-size:13.5px;line-height:1.8">${esc(r.content)}</div>`;
+      mountAiChat(box, q, selected, correct, r.content);
+    }
     else box.innerHTML = `<div class="ab-title" style="color:var(--red)">${ico('alert', 15)} ${esc(r.notice || r.error || '解析失败')}</div>`;
     btn.disabled = false;
     btn.innerHTML = `${ico('sparkles', 15)} AI 解析本题`;
